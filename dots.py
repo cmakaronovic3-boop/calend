@@ -24,7 +24,7 @@ def accent():
 
 
 class DotText(Widget):
-    def __init__(self, text="", cell=2.6, color=None, **kw):
+    def __init__(self, text="", cell=2.6, color=None, animate=True, **kw):
         super().__init__(**kw)
         self.cell, self.color = cell, color
         self.text, self.mark, self.event = None, False, None
@@ -38,7 +38,7 @@ class DotText(Widget):
         # Много изменений pos/size за кадр сводятся к одной перерисовке
         self.invalidate = Clock.create_trigger(self.draw)
         self.bind(pos=self.invalidate, size=self.invalidate)
-        self.set(text)
+        self.set(text, animate)
 
     def layout(self, text):
         lines = text.split("\n")
@@ -60,7 +60,7 @@ class DotText(Widget):
             self.color, self.mark = color, mark
             self.draw()
 
-    def set(self, text):
+    def set(self, text, animate=True):
         if text == self.text:
             return
         first = not self.text
@@ -95,13 +95,14 @@ class DotText(Widget):
         self.t, self.v, self.time = 0.0, 0.0, 0.0
         instant = (SPEEDS[CFG["speed"]] == 0 or (first and mode == "Сразу")
                    or (not first and SPRINGS[CFG["spring"]][0] == "Без")
+                   or not animate  # без анимации (запуск, пересборка экрана)
                    or not self.pairs)  # анимировать нечего (пустая клетка)
         if instant:
             self.t, self.kind = 1.0, "morph"
         else:
             self.event = Clock.schedule_interval(self.step, 1 / 30)
-        self.draw_grid()
-        self.draw_live()
+        # Рисуем после раскладки, один раз, а не по размеру-заглушке
+        self.invalidate()
 
     def step(self, dt):
         speed = SPEEDS[CFG["speed"]] or 1
