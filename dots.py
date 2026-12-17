@@ -1,7 +1,8 @@
 import random
 
 from kivy.clock import Clock
-from kivy.graphics import Color, Ellipse, InstructionGroup
+from kivy.graphics import Color, InstructionGroup, Mesh
+from kivy.graphics.texture import Texture
 from kivy.metrics import dp
 from kivy.uix.button import Button
 from kivy.uix.widget import Widget
@@ -21,6 +22,45 @@ CFG = {"appear": 0, "spring": 0, "speed": 0, "radius": 0, "size": 0, "color": 0,
 
 def accent():
     return COLORS[CFG["color"] % len(COLORS)]
+
+
+_TEX = []
+_IDX = {}
+MAX_DOTS = 16000  # у Mesh индексы 16-битные: не больше 65535 вершин
+
+
+def dot_texture():
+    """Белый круг со сглаженным краем: цвет и прозрачность задаёт Color."""
+    if not _TEX:
+        n = 32
+        mid = (n - 1) / 2
+        buf = bytearray()
+        for j in range(n):
+            for i in range(n):
+                dist = ((i - mid) ** 2 + (j - mid) ** 2) ** 0.5
+                alpha = max(0.0, min(1.0, mid + 0.5 - dist))
+                buf += bytes((255, 255, 255, int(alpha * 255)))
+        tex = Texture.create(size=(n, n), colorfmt="rgba")
+        tex.blit_buffer(bytes(buf), colorfmt="rgba", bufferfmt="ubyte")
+        _TEX.append(tex)
+    return _TEX[0]
+
+
+def add_dots(group, rgb, alpha, dots, rad):
+    """Все точки одного цвета и размера - одним Mesh вместо Ellipse на каждую."""
+    group.add(Color(rgb[0], rgb[1], rgb[2], alpha))
+    tex = dot_texture()
+    for start in range(0, len(dots), MAX_DOTS):
+        chunk = dots[start:start + MAX_DOTS]
+        verts = []
+        for x, y in chunk:
+            x0, y0, x1, y1 = x - rad, y - rad, x + rad, y + rad
+            verts += (x0, y0, 0, 0, x1, y0, 1, 0, x1, y1, 1, 1, x0, y1, 0, 1)
+        n = len(chunk)
+        if n not in _IDX:
+            _IDX[n] = [v for k in range(n) for v in
+                       (4 * k, 4 * k + 1, 4 * k + 2, 4 * k, 4 * k + 2, 4 * k + 3)]
+        group.add(Mesh(vertices=verts, indices=_IDX[n], mode="triangles", texture=tex))
 
 
 class DotText(Widget):
@@ -137,12 +177,9 @@ class DotText(Widget):
         c, r = self.metrics()
         cx, cy = self.center
         rgb = self.color or accent()
-        group.add(Color(rgb[0], rgb[1], rgb[2], 0.1))
-        for ox, oy in self.boxes:
-            for x in range(5):
-                for y in range(7):
-                    group.add(Ellipse(pos=(cx + (ox + x + 0.5) * c - r, cy - (oy + y + 0.5) * c - r),
-                                      size=(2 * r, 2 * r), segments=8))
+        dots = [(cx + (ox + x + 0.5) * c, cy - (oy + y + 0.5) * c)
+                for ox, oy in self.boxes for x in range(5) for y in range(7)]
+        add_dots(group, rgb, 0.1, dots, r)
 
     def draw_live(self):
         group = self.live
@@ -153,7 +190,7 @@ class DotText(Widget):
         cx, cy = self.center
         rgb = self.color or accent()
         t, intro = self.t, self.kind == "in"
-        solid, fading = [], []
+        solid, fading = [], {}
         for (ax, ay), (bx, by), a0, a1, delay in self.pairs:
             k = t
             if intro:
@@ -166,27 +203,14 @@ class DotText(Widget):
             if alpha >= 1 and grow == 1:
                 solid.append((x, y))
             else:
-                fading.append((x, y, alpha, r * grow))
-        # Непрозрачные точки - под одним Color, а не по Color на каждую
+                key = (round(alpha, 2), round(r * grow, 2))
+                fading.setdefault(key, []).append((x, y))
         if solid:
-            group.add(Color(rgb[0], rgb[1], rgb[2], 1))
-            size = (2 * r, 2 * r)
-            for x, y in solid:
-                group.add(Ellipse(pos=(x - r, y - r), size=size, segments=8))
-        # Полупрозрачные точки с одной прозрачностью и размером - под одним Color
-        buckets = {}
-        for x, y, alpha, rad in fading:
-            buckets.setdefault((round(alpha, 2), round(rad, 2)), []).append((x, y))
-        for (alpha, rad), dots in buckets.items():
-            group.add(Color(rgb[0], rgb[1], rgb[2], alpha))
-            size = (2 * rad, 2 * rad)
-            for x, y in dots:
-                group.add(Ellipse(pos=(x - rad, y - rad), size=size, segments=8))
+            add_dots(group, rgb, 1, solid, r)
+        for (alpha, rad), dots in fading.items():
+            add_dots(group, rgb, alpha, dots, rad)
         if self.mark:
-            rad = max(r, dp(2))
-            group.add(Color(rgb[0], rgb[1], rgb[2], 1))
-            group.add(Ellipse(pos=(cx - rad, cy - (self.rows / 2 + 1) * c - rad),
-                              size=(2 * rad, 2 * rad), segments=8))
+            add_dots(group, rgb, 1, [(cx, cy - (self.rows / 2 + 1) * c)], max(r, dp(2)))
 
 
 class DotButton(Button):
