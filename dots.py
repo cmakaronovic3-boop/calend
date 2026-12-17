@@ -24,7 +24,7 @@ def accent():
 
 
 class DotText(Widget):
-    def __init__(self, text="", cell=2.6, color=None, animate=True, **kw):
+    def __init__(self, text="", cell=2.6, color=None, **kw):
         super().__init__(**kw)
         self.cell, self.color = cell, color
         self.text, self.mark, self.event = None, False, None
@@ -38,7 +38,7 @@ class DotText(Widget):
         # Много изменений pos/size за кадр сводятся к одной перерисовке
         self.invalidate = Clock.create_trigger(self.draw)
         self.bind(pos=self.invalidate, size=self.invalidate)
-        self.set(text, animate)
+        self.set(text)
 
     def layout(self, text):
         lines = text.split("\n")
@@ -60,7 +60,7 @@ class DotText(Widget):
             self.color, self.mark = color, mark
             self.draw()
 
-    def set(self, text, animate=True):
+    def set(self, text):
         if text == self.text:
             return
         first = not self.text
@@ -95,7 +95,6 @@ class DotText(Widget):
         self.t, self.v, self.time = 0.0, 0.0, 0.0
         instant = (SPEEDS[CFG["speed"]] == 0 or (first and mode == "Сразу")
                    or (not first and SPRINGS[CFG["spring"]][0] == "Без")
-                   or not animate  # без анимации (запуск, пересборка экрана)
                    or not self.pairs)  # анимировать нечего (пустая клетка)
         if instant:
             self.t, self.kind = 1.0, "morph"
@@ -174,9 +173,15 @@ class DotText(Widget):
             size = (2 * r, 2 * r)
             for x, y in solid:
                 group.add(Ellipse(pos=(x - r, y - r), size=size, segments=8))
+        # Полупрозрачные точки с одной прозрачностью и размером - под одним Color
+        buckets = {}
         for x, y, alpha, rad in fading:
+            buckets.setdefault((round(alpha, 2), round(rad, 2)), []).append((x, y))
+        for (alpha, rad), dots in buckets.items():
             group.add(Color(rgb[0], rgb[1], rgb[2], alpha))
-            group.add(Ellipse(pos=(x - rad, y - rad), size=(2 * rad, 2 * rad), segments=8))
+            size = (2 * rad, 2 * rad)
+            for x, y in dots:
+                group.add(Ellipse(pos=(x - rad, y - rad), size=size, segments=8))
         if self.mark:
             rad = max(r, dp(2))
             group.add(Color(rgb[0], rgb[1], rgb[2], 1))

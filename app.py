@@ -69,7 +69,7 @@ class Root(BoxLayout):
 
         grid = GridLayout(cols=7, spacing=dp(3), size_hint_y=None, height=dp(270))
         for name in ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"):
-            grid.add_widget(DotText(name, cell=2, color=MUTED, animate=False))
+            grid.add_widget(DotText(name, cell=2, color=MUTED))
         self.cells = []
         for i in range(42):
             cell = DotButton("", lambda n=i: self.pick(n))
@@ -99,7 +99,7 @@ class Root(BoxLayout):
         row.add_widget(DotButton("+", self.add_task, bg=accent() + (1,), color=(0, 0, 0),
                                  cell=4, size_hint_x=None, width=dp(56)))
         self.add_widget(row)
-        self.refresh(animate=False)
+        self.refresh()
 
     def typed(self, _widget, text):
         self.preview.style(WHITE if text else MUTED)
@@ -147,8 +147,8 @@ class Root(BoxLayout):
         self.store.remove(self.selected, index)
         self.refresh()
 
-    def refresh(self, animate=True):
-        self.title.dots.set(f"{MONTHS[self.month - 1]} {self.year}", animate)
+    def refresh(self):
+        self.title.dots.set(f"{MONTHS[self.month - 1]} {self.year}")
         self.days = [d for week in calendar.Calendar().monthdayscalendar(self.year, self.month)
                      for d in week]
         self.days += [0] * (42 - len(self.days))
@@ -163,8 +163,8 @@ class Root(BoxLayout):
             cell.snap = state
             cell.background_color = accent() + (1,) if chosen else CARD if num else BLACK
             cell.dots.style((0, 0, 0) if chosen else None if is_today else WHITE, marked)
-            cell.dots.set(str(num) if num else "", animate)
-        self.info.set(f"{self.selected:%d.%m.%Y}\n{days_left_text(self.selected, self.today)}", animate)
+            cell.dots.set(str(num) if num else "")
+        self.info.set(f"{self.selected:%d.%m.%Y}\n{days_left_text(self.selected, self.today)}")
         items = self.store.get(self.selected)
         key = (self.selected, tuple(items))
         if key == self.tasks_key:
@@ -172,14 +172,14 @@ class Root(BoxLayout):
         self.tasks_key = key
         self.tasks.clear_widgets()
         if not items:
-            self.tasks.add_widget(DotText("Задач нет", color=MUTED, animate=animate,
+            self.tasks.add_widget(DotText("Задач нет", color=MUTED,
                                           size_hint_y=None, height=dp(40)))
         for i, item in enumerate(items):
             text = item if len(item) <= 70 else item[:69] + "."
             lines = textwrap.wrap(text, 24) or [" "]
             height = dp(22 * len(lines) + 22)
             row = BoxLayout(size_hint_y=None, height=height, spacing=dp(4))
-            row.add_widget(DotText("\n".join(lines), cell=2.2, color=WHITE, animate=animate))
+            row.add_widget(DotText("\n".join(lines), cell=2.2, color=WHITE))
             row.add_widget(DotButton("×", lambda n=i: self.delete(n),
                                      size_hint_x=None, width=dp(44)))
             self.tasks.add_widget(row)
