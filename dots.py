@@ -1,7 +1,7 @@
 import random
 
 from kivy.clock import Clock
-from kivy.graphics import Color, Ellipse
+from kivy.graphics import Color, Ellipse, InstructionGroup
 from kivy.metrics import dp
 from kivy.uix.button import Button
 from kivy.uix.widget import Widget
@@ -28,9 +28,16 @@ class DotText(Widget):
         super().__init__(**kw)
         self.cell, self.color = cell, color
         self.text, self.mark, self.event = None, False, None
-        self.pairs, self.boxes = [], []
-        self.t, self.v, self.cols, self.rows = 1.0, 0.0, 1, 7
-        self.bind(pos=self.draw, size=self.draw)
+        self.pairs, self.boxes, self.chars = [], [], []
+        self.kind = "morph"
+        self.t, self.v, self.time, self.cols, self.rows = 1.0, 0.0, 0.0, 1, 7
+        # Сетка статична и рисуется отдельно, анимированные точки - отдельно
+        self.grid_group, self.live = InstructionGroup(), InstructionGroup()
+        self.canvas.add(self.grid_group)
+        self.canvas.add(self.live)
+        # Много изменений pos/size за кадр сводятся к одной перерисовке
+        self.invalidate = Clock.create_trigger(self.draw)
+        self.bind(pos=self.invalidate, size=self.invalidate)
         self.set(text)
 
     def layout(self, text):
@@ -46,13 +53,20 @@ class DotText(Widget):
                 chars.append([(ox + x, oy + y) for x, y in points(ch)])
         return chars, boxes, cols, rows
 
+    def style(self, color, mark=None):
+        """Меняет цвет/метку и перерисовывает только если что-то изменилось."""
+        mark = self.mark if mark is None else mark
+        if color != self.color or mark != self.mark:
+            self.color, self.mark = color, mark
+            self.draw()
+
     def set(self, text):
         if text == self.text:
-            self.draw()
             return
         first = not self.text
+        old = [] if first else self.chars
         chars, self.boxes, self.cols, self.rows = self.layout(text)
-        old = [] if first else self.layout(self.text)[0]
+        self.chars = chars
         self.text = text
         mode = APPEAR[CFG["appear"]]
         self.kind = "in" if first else "morph"
@@ -80,16 +94,18 @@ class DotText(Widget):
             self.event = None
         self.t, self.v, self.time = 0.0, 0.0, 0.0
         instant = (SPEEDS[CFG["speed"]] == 0 or (first and mode == "Сразу")
-                   or (not first and SPRINGS[CFG["spring"]][0] == "Без"))
+                   or (not first and SPRINGS[CFG["spring"]][0] == "Без")
+                   or not self.pairs)  # анимировать нечего (пустая клетка)
         if instant:
             self.t, self.kind = 1.0, "morph"
         else:
-            self.event = Clock.schedule_interval(self.step, 1 / 60)
-        self.draw()
+            self.event = Clock.schedule_interval(self.step, 1 / 30)
+        self.draw_grid()
+        self.draw_live()
 
     def step(self, dt):
         speed = SPEEDS[CFG["speed"]] or 1
-        dt = min(dt, 0.05)
+        dt = min(dt, 0.1)
         if self.kind == "in":
             self.time += dt / (0.7 * speed)
             self.t = min(1.0, self.time)
@@ -100,41 +116,71 @@ class DotText(Widget):
             done = abs(1 - self.t) < 0.003 and abs(self.v) < 0.03
             if done:
                 self.t = 1.0
-        self.draw()
+        self.draw_live()
         if done:
             self.event = None
         return not done
 
-    def draw(self, *_):
-        self.canvas.clear()
-        if not self.text:
-            return
+    def metrics(self):
         c = min(dp(self.cell) * SIZES[CFG["size"]], self.width / self.cols, self.height / self.rows)
-        r = c * RADII[CFG["radius"]]
+        return c, c * RADII[CFG["radius"]]
+
+    def draw(self, *_):
+        self.draw_grid()
+        self.draw_live()
+
+    def draw_grid(self):
+        group = self.grid_group
+        group.clear()
+        if not (self.text and CFG["grid"]):
+            return
+        c, r = self.metrics()
         cx, cy = self.center
         rgb = self.color or accent()
+        group.add(Color(rgb[0], rgb[1], rgb[2], 0.1))
+        for ox, oy in self.boxes:
+            for x in range(5):
+                for y in range(7):
+                    group.add(Ellipse(pos=(cx + (ox + x + 0.5) * c - r, cy - (oy + y + 0.5) * c - r),
+                                      size=(2 * r, 2 * r), segments=8))
 
-        def dot(x, y, a, rad):
-            Color(rgb[0], rgb[1], rgb[2], a)
-            Ellipse(pos=(cx + (x + 0.5) * c - rad, cy - (y + 0.5) * c - rad),
-                    size=(2 * rad, 2 * rad), segments=8)
-
-        with self.canvas:
-            if CFG["grid"]:
-                for ox, oy in self.boxes:
-                    for x in range(5):
-                        for y in range(7):
-                            dot(ox + x, oy + y, 0.1, r)
-            for (ax, ay), (bx, by), a0, a1, delay in self.pairs:
-                t = self.t
-                if self.kind == "in":
-                    k = max(0.0, min(1.0, (t - delay) / (1 - delay)))
-                    t = 1 - (1 - k) ** 3
-                alpha = max(0.0, min(1.0, a0 + (a1 - a0) * t))
-                grow = 0.4 + 0.6 * alpha if self.kind == "in" else 1
-                dot(ax + (bx - ax) * t, ay + (by - ay) * t, alpha, r * grow)
-            if self.mark:
-                dot(-0.5, self.rows / 2 + 0.5, 1, max(r, dp(2)))
+    def draw_live(self):
+        group = self.live
+        group.clear()
+        if not self.text:
+            return
+        c, r = self.metrics()
+        cx, cy = self.center
+        rgb = self.color or accent()
+        t, intro = self.t, self.kind == "in"
+        solid, fading = [], []
+        for (ax, ay), (bx, by), a0, a1, delay in self.pairs:
+            k = t
+            if intro:
+                k = max(0.0, min(1.0, (t - delay) / (1 - delay)))
+                k = 1 - (1 - k) ** 3
+            alpha = max(0.0, min(1.0, a0 + (a1 - a0) * k))
+            grow = 0.4 + 0.6 * alpha if intro else 1
+            x = cx + (ax + (bx - ax) * k + 0.5) * c
+            y = cy - (ay + (by - ay) * k + 0.5) * c
+            if alpha >= 1 and grow == 1:
+                solid.append((x, y))
+            else:
+                fading.append((x, y, alpha, r * grow))
+        # Непрозрачные точки - под одним Color, а не по Color на каждую
+        if solid:
+            group.add(Color(rgb[0], rgb[1], rgb[2], 1))
+            size = (2 * r, 2 * r)
+            for x, y in solid:
+                group.add(Ellipse(pos=(x - r, y - r), size=size, segments=8))
+        for x, y, alpha, rad in fading:
+            group.add(Color(rgb[0], rgb[1], rgb[2], alpha))
+            group.add(Ellipse(pos=(x - rad, y - rad), size=(2 * rad, 2 * rad), segments=8))
+        if self.mark:
+            rad = max(r, dp(2))
+            group.add(Color(rgb[0], rgb[1], rgb[2], 1))
+            group.add(Ellipse(pos=(cx - rad, cy - (self.rows / 2 + 1) * c - rad),
+                              size=(2 * rad, 2 * rad), segments=8))
 
 
 class DotButton(Button):

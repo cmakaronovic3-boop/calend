@@ -25,7 +25,13 @@ def digit_points(ch):
 def morph_pairs(old, new):
     """Пары (откуда, куда, альфа_старт, альфа_конец) для перетекания цифр."""
     def near(p, pts):
-        return min(pts, key=lambda q: (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2)
+        px, py = p
+        best, best_d = None, None
+        for q in pts:
+            d = (px - q[0]) ** 2 + (py - q[1]) ** 2
+            if best_d is None or d < best_d:
+                best, best_d = q, d
+        return best
 
     left = list(old)
     pairs = []

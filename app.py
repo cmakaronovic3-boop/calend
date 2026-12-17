@@ -40,11 +40,13 @@ class Root(BoxLayout):
         self.today = self.selected = date.today()
         self.year, self.month = self.today.year, self.today.month
         self.settings = False
+        self.tasks_key = None
         self.build_ui()
         Clock.schedule_interval(self.tick, 1)
 
     def build_ui(self):
         self.clear_widgets()
+        self.tasks_key = None
         top = BoxLayout(size_hint_y=None, height=dp(64))
         self.clock = DotText(datetime.now().strftime("%H:%M"), cell=8)
         top.add_widget(self.clock)
@@ -71,6 +73,7 @@ class Root(BoxLayout):
         self.cells = []
         for i in range(42):
             cell = DotButton("", lambda n=i: self.pick(n))
+            cell.snap = None
             self.cells.append(cell)
             grid.add_widget(cell)
         self.add_widget(grid)
@@ -99,7 +102,7 @@ class Root(BoxLayout):
         self.refresh()
 
     def typed(self, _widget, text):
-        self.preview.color = WHITE if text else MUTED
+        self.preview.style(WHITE if text else MUTED)
         self.preview.set(text[-22:] + "_" if text else "Новая задача")
 
     def tick(self, _dt):
@@ -152,13 +155,22 @@ class Root(BoxLayout):
         for num, cell in zip(self.days, self.cells):
             day = date(self.year, self.month, num) if num else None
             chosen = day == self.selected
+            is_today = day == self.today
+            marked = bool(day and self.store.get(day))
+            state = (num, chosen, is_today, marked)
+            if state == cell.snap:
+                continue  # клетка не изменилась - не трогаем
+            cell.snap = state
             cell.background_color = accent() + (1,) if chosen else CARD if num else BLACK
-            cell.dots.color = (0, 0, 0) if chosen else None if day == self.today else WHITE
-            cell.dots.mark = bool(day and self.store.get(day))
+            cell.dots.style((0, 0, 0) if chosen else None if is_today else WHITE, marked)
             cell.dots.set(str(num) if num else "")
         self.info.set(f"{self.selected:%d.%m.%Y}\n{days_left_text(self.selected, self.today)}")
-        self.tasks.clear_widgets()
         items = self.store.get(self.selected)
+        key = (self.selected, tuple(items))
+        if key == self.tasks_key:
+            return  # список задач тот же - не пересоздаём и не анимируем заново
+        self.tasks_key = key
+        self.tasks.clear_widgets()
         if not items:
             self.tasks.add_widget(DotText("Задач нет", color=MUTED,
                                           size_hint_y=None, height=dp(40)))
