@@ -1,118 +1,82 @@
 import calendar
+import json
 import os
+import textwrap
 from datetime import date, datetime
 
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.graphics import Color, Ellipse
-from kivy.metrics import dp, sp
+from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.button import Button
 from kivy.uix.gridlayout import GridLayout
-from kivy.uix.label import Label
+from kivy.uix.relativelayout import RelativeLayout
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
-from kivy.uix.widget import Widget
 
-from logic import Store, days_left_text, digit_points, morph_pairs, shift_month, spring_step
+import dots
+from dots import CFG, DotButton, DotText, accent
+from logic import Store, days_left_text, shift_month
 
 BLACK = (0, 0, 0, 1)
 CARD = (0.08, 0.08, 0.09, 1)
-TEXT = (0.95, 0.95, 0.95, 1)
-MUTED = (0.45, 0.45, 0.48, 1)
-ACCENT = (0.35, 0.85, 1, 1)
+WHITE = (0.95, 0.95, 0.95)
+MUTED = (0.5, 0.5, 0.54)
 MONTHS = ("Январь Февраль Март Апрель Май Июнь Июль Август "
           "Сентябрь Октябрь Ноябрь Декабрь").split()
-
-
-class DotClock(Widget):
-    """Точечные часы: при смене времени точки переезжают на пружине."""
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self.text = datetime.now().strftime("%H%M")
-        self.pairs = [morph_pairs(digit_points(c), digit_points(c)) for c in self.text]
-        self.x_, self.v = 1.0, 0.0
-        self.anim = None
-        self.bind(pos=self.draw, size=self.draw)
-        Clock.schedule_interval(self.tick, 1)
-
-    def tick(self, _dt):
-        now = datetime.now().strftime("%H%M")
-        if now == self.text:
-            return
-        self.pairs = [morph_pairs(digit_points(a), digit_points(b))
-                      for a, b in zip(self.text, now)]
-        self.text, self.x_, self.v = now, 0.0, 0.0
-        if self.anim:
-            self.anim.cancel()
-        self.anim = Clock.schedule_interval(self.step, 1 / 60)
-
-    def step(self, dt):
-        self.x_, self.v = spring_step(self.x_, self.v, min(dt, 0.05))
-        done = abs(1 - self.x_) < 0.002 and abs(self.v) < 0.02
-        if done:
-            self.x_ = 1.0
-        self.draw()
-        return not done
-
-    def draw(self, *_):
-        # 4 цифры по 5 колонок, 3 промежутка и двоеточие: 25 колонок
-        cell = min(self.width / 25, self.height / 7)
-        left = self.x + (self.width - cell * 25) / 2
-        top = self.y + (self.height + cell * 7) / 2
-        r = cell * 0.42
-        t = self.x_
-        self.canvas.clear()
-        with self.canvas:
-            def dot(col, row, alpha):
-                Color(ACCENT[0], ACCENT[1], ACCENT[2], alpha)
-                Ellipse(pos=(left + (col + 0.5) * cell - r, top - (row + 0.5) * cell - r),
-                        size=(2 * r, 2 * r))
-
-            for offset, pairs in zip((0, 6, 14, 20), self.pairs):
-                for (ax, ay), (bx, by), a0, a1 in pairs:
-                    alpha = max(0.0, min(1.0, a0 + (a1 - a0) * t))
-                    dot(offset + ax + (bx - ax) * t, ay + (by - ay) * t, alpha)
-            dot(12, 2, 1)
-            dot(12, 4, 1)
-
-
-def button(text, on_press, bg=CARD, color=TEXT, **kw):
-    b = Button(text=text, background_normal="", background_down="",
-               background_color=bg, color=color, **kw)
-    b.bind(on_release=lambda *_: on_press())
-    return b
-
-
-def label(text, **kw):
-    kw.setdefault("color", TEXT)
-    return Label(text=text, **kw)
+OPTIONS = [("appear", "Появление", dots.APPEAR),
+           ("spring", "Пружина", [s[0] for s in dots.SPRINGS]),
+           ("speed", "Скорость", [str(s) for s in dots.SPEEDS]),
+           ("radius", "Точка", [str(r) for r in dots.RADII]),
+           ("size", "Размер", [str(s) for s in dots.SIZES]),
+           ("color", "Цвет", [str(i + 1) for i in range(len(dots.COLORS))]),
+           ("grid", "Фон-сетка", ["нет", "да"])]
 
 
 class Root(BoxLayout):
-    def __init__(self, store, **kw):
-        super().__init__(orientation="vertical", padding=dp(12), spacing=dp(8), **kw)
-        self.store = store
+    def __init__(self, store, cfg_path, **kw):
+        super().__init__(orientation="vertical", padding=dp(10), spacing=dp(6), **kw)
+        self.store, self.cfg_path = store, cfg_path
         self.today = self.selected = date.today()
         self.year, self.month = self.today.year, self.today.month
+        self.settings = False
+        self.build_ui()
+        Clock.schedule_interval(self.tick, 1)
 
-        self.add_widget(DotClock(size_hint_y=None, height=dp(80)))
+    def build_ui(self):
+        self.clear_widgets()
+        top = BoxLayout(size_hint_y=None, height=dp(64))
+        self.clock = DotText(datetime.now().strftime("%H:%M"), cell=8)
+        top.add_widget(self.clock)
+        top.add_widget(DotButton("*", self.toggle, bg=BLACK, size_hint_x=None, width=dp(44)))
+        self.add_widget(top)
+        if self.settings:
+            for key, name, values in OPTIONS:
+                self.add_widget(DotButton(f"{name}: {values[CFG[key]]}",
+                                          lambda k=key, n=len(values): self.cycle(k, n),
+                                          color=WHITE, size_hint_y=None, height=dp(44)))
+            self.add_widget(BoxLayout())
+            return
 
-        head = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(6))
-        head.add_widget(button("<", lambda: self.move(-1), size_hint_x=0.18))
-        self.title = button("", self.go_today, bg=BLACK, font_size=sp(19))
+        head = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(6))
+        head.add_widget(DotButton("<", lambda: self.move(-1), size_hint_x=0.18))
+        self.title = DotButton("", self.go_today, bg=BLACK, color=WHITE)
         head.add_widget(self.title)
-        head.add_widget(button(">", lambda: self.move(1), size_hint_x=0.18))
+        head.add_widget(DotButton(">", lambda: self.move(1), size_hint_x=0.18))
         self.add_widget(head)
 
-        self.grid = GridLayout(cols=7, spacing=dp(3), size_hint_y=None, height=dp(276))
-        self.add_widget(self.grid)
+        grid = GridLayout(cols=7, spacing=dp(3), size_hint_y=None, height=dp(270))
+        for name in ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"):
+            grid.add_widget(DotText(name, cell=2, color=MUTED))
+        self.cells = []
+        for i in range(42):
+            cell = DotButton("", lambda n=i: self.pick(n))
+            self.cells.append(cell)
+            grid.add_widget(cell)
+        self.add_widget(grid)
 
-        self.info = label("", size_hint_y=None, height=dp(28), color=MUTED)
+        self.info = DotText("", cell=2, color=MUTED, size_hint_y=None, height=dp(36))
         self.add_widget(self.info)
-
         scroll = ScrollView()
         self.tasks = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(4))
         self.tasks.bind(minimum_height=self.tasks.setter("height"))
@@ -120,22 +84,40 @@ class Root(BoxLayout):
         self.add_widget(scroll)
 
         row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(6))
-        self.entry = TextInput(hint_text="Новая задача", multiline=False,
-                               background_normal="", background_active="",
-                               background_color=CARD, foreground_color=TEXT,
-                               cursor_color=ACCENT, padding=(dp(10), dp(12)))
-        self.entry.bind(on_text_validate=lambda *_: self.add_task())
-        row.add_widget(self.entry)
-        row.add_widget(button("+", self.add_task, bg=ACCENT, color=BLACK,
-                              size_hint_x=None, width=dp(56), font_size=sp(24)))
+        box = RelativeLayout()
+        self.entry = TextInput(multiline=False, background_normal="", background_active="",
+                               background_color=CARD, foreground_color=(0, 0, 0, 0),
+                               cursor_color=(0, 0, 0, 0))
+        self.entry.bind(text=self.typed, on_text_validate=lambda *_: self.add_task())
+        self.preview = DotText("Новая задача", cell=2.2, color=MUTED)
+        box.add_widget(self.entry)
+        box.add_widget(self.preview)
+        row.add_widget(box)
+        row.add_widget(DotButton("+", self.add_task, bg=accent() + (1,), color=(0, 0, 0),
+                                 cell=4, size_hint_x=None, width=dp(56)))
         self.add_widget(row)
         self.refresh()
-        Clock.schedule_interval(self.check_day, 30)
 
-    def check_day(self, _dt):
+    def typed(self, _widget, text):
+        self.preview.color = WHITE if text else MUTED
+        self.preview.set(text[-22:] + "_" if text else "Новая задача")
+
+    def tick(self, _dt):
+        self.clock.set(datetime.now().strftime("%H:%M"))
         if date.today() != self.today:
             self.today = date.today()
-            self.refresh()
+            if not self.settings:
+                self.refresh()
+
+    def toggle(self):
+        self.settings = not self.settings
+        self.build_ui()
+
+    def cycle(self, key, count):
+        CFG[key] = (CFG[key] + 1) % count
+        with open(self.cfg_path, "w", encoding="utf-8") as f:
+            json.dump(CFG, f)
+        self.build_ui()
 
     def move(self, delta):
         year, month = shift_month(self.year, self.month, delta)
@@ -144,11 +126,14 @@ class Root(BoxLayout):
             self.refresh()
 
     def go_today(self):
-        self.select(self.today)
-
-    def select(self, day):
-        self.selected, self.year, self.month = day, day.year, day.month
+        self.selected, self.year, self.month = self.today, self.today.year, self.today.month
         self.refresh()
+
+    def pick(self, index):
+        day = self.days[index]
+        if day:
+            self.selected = date(self.year, self.month, day)
+            self.refresh()
 
     def add_task(self):
         self.store.add(self.selected, self.entry.text)
@@ -160,39 +145,31 @@ class Root(BoxLayout):
         self.refresh()
 
     def refresh(self):
-        self.title.text = f"{MONTHS[self.month - 1]} {self.year}"
-        self.grid.clear_widgets()
-        for name in ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"):
-            self.grid.add_widget(label(name, color=MUTED))
-        weeks = calendar.Calendar().monthdayscalendar(self.year, self.month)
-        weeks += [[0] * 7] * (6 - len(weeks))
-        for week in weeks:
-            for num in week:
-                if not num:
-                    self.grid.add_widget(Widget())
-                    continue
-                day = date(self.year, self.month, num)
-                selected = day == self.selected
-                text = f"{num}\n•" if self.store.get(day) else str(num)
-                color = BLACK if selected else ACCENT if day == self.today else TEXT
-                self.grid.add_widget(button(
-                    text, lambda d=day: self.select(d), bg=ACCENT if selected else CARD,
-                    color=color, halign="center", line_height=0.8))
-        self.info.text = (f"{self.selected:%d.%m.%Y}, "
-                          f"{days_left_text(self.selected, self.today)}")
+        self.title.dots.set(f"{MONTHS[self.month - 1]} {self.year}")
+        self.days = [d for week in calendar.Calendar().monthdayscalendar(self.year, self.month)
+                     for d in week]
+        self.days += [0] * (42 - len(self.days))
+        for num, cell in zip(self.days, self.cells):
+            day = date(self.year, self.month, num) if num else None
+            chosen = day == self.selected
+            cell.background_color = accent() + (1,) if chosen else CARD if num else BLACK
+            cell.dots.color = (0, 0, 0) if chosen else None if day == self.today else WHITE
+            cell.dots.mark = bool(day and self.store.get(day))
+            cell.dots.set(str(num) if num else "")
+        self.info.set(f"{self.selected:%d.%m.%Y}\n{days_left_text(self.selected, self.today)}")
         self.tasks.clear_widgets()
         items = self.store.get(self.selected)
         if not items:
-            self.tasks.add_widget(label("Задач нет. Напишите первую внизу.",
-                                        color=MUTED, size_hint_y=None, height=dp(40)))
+            self.tasks.add_widget(DotText("Задач нет", color=MUTED,
+                                          size_hint_y=None, height=dp(40)))
         for i, item in enumerate(items):
-            row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(4))
-            text = label(item, halign="left", valign="middle", shorten=True,
-                         shorten_from="right")
-            text.bind(size=lambda w, s: setattr(w, "text_size", s))
-            row.add_widget(text)
-            row.add_widget(button("×", lambda n=i: self.delete(n),
-                                  size_hint_x=None, width=dp(44)))
+            text = item if len(item) <= 70 else item[:69] + "."
+            lines = textwrap.wrap(text, 24) or [" "]
+            height = dp(22 * len(lines) + 22)
+            row = BoxLayout(size_hint_y=None, height=height, spacing=dp(4))
+            row.add_widget(DotText("\n".join(lines), cell=2.2, color=WHITE))
+            row.add_widget(DotButton("×", lambda n=i: self.delete(n),
+                                     size_hint_x=None, width=dp(44)))
             self.tasks.add_widget(row)
 
 
@@ -202,7 +179,15 @@ class CalendarApp(App):
     def build(self):
         Window.clearcolor = BLACK
         Window.softinput_mode = "below_target"
-        return Root(Store(os.path.join(self.user_data_dir, "tasks.json")))
+        cfg_path = os.path.join(self.user_data_dir, "settings.json")
+        try:
+            with open(cfg_path, encoding="utf-8") as f:
+                saved = json.load(f)
+            for key, _, values in OPTIONS:
+                CFG[key] = int(saved.get(key, 0)) % len(values)
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return Root(Store(os.path.join(self.user_data_dir, "tasks.json")), cfg_path)
 
     def on_pause(self):
         return True
